@@ -1,0 +1,1401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TargetSpot: Classroom Described Edition</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    input, textarea, select {
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background-color: #020617;
+      color: #f8fafc;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .playfield-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .hud-btn {
+      transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .hud-btn:active:not(:disabled) {
+      transform: scale(0.95);
+    }
+    .hud-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    @keyframes shake {
+      0%, 100% { transform: translate(0, 0); }
+      20% { transform: translate(-7px, 2px); }
+      40% { transform: translate(7px, -2px); }
+      60% { transform: translate(-5px, 1px); }
+      80% { transform: translate(5px, -1px); }
+    }
+    .shake-fx {
+      animation: shake 0.3s ease-in-out;
+    }
+    @keyframes pulse-border {
+      0%, 100% { border-color: rgba(245, 158, 11, 0.8); box-shadow: 0 0 16px rgba(245, 158, 11, 0.4); }
+      50% { border-color: rgba(245, 158, 11, 0.2); box-shadow: 0 0 4px rgba(245, 158, 11, 0.1); }
+    }
+    .pulse-highlight {
+      animation: pulse-border 1.5s ease-in-out infinite;
+    }
+    @keyframes notify-slide {
+      0% { transform: translateY(-30px); opacity: 0; }
+      15% { transform: translateY(0); opacity: 1; }
+      85% { transform: translateY(0); opacity: 1; }
+      100% { transform: translateY(-30px); opacity: 0; }
+    }
+    .notification-alert {
+      animation: notify-slide 3.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .qr-box img, .qr-box canvas {
+      display: block;
+      margin: 0 auto;
+      border-radius: 0.5rem;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen bg-slate-950 text-slate-100">
+
+  <!-- Hidden File Input for Background Image Upload -->
+  <input id="imageUploadInput" type="file" accept="image/*" class="hidden" />
+
+  <!-- Top Navigation / HUD Bar -->
+  <header class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-900/95 border-b border-slate-800 shadow-lg z-20 shrink-0">
+    <!-- Brand & Mode Badge -->
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 via-blue-500 to-amber-400 flex items-center justify-center shadow-md border border-white/20">
+        <svg class="w-5 h-5 text-slate-950" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <rect x="3" y="3" width="18" height="18" rx="3"/>
+          <circle cx="12" cy="12" r="3" fill="currentColor"/>
+        </svg>
+      </div>
+      <div class="leading-tight">
+        <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">TargetSpot</h1>
+        <p id="modeBadge" class="text-[11px] font-semibold uppercase tracking-wider text-amber-400">Notebook Describer Mode</p>
+      </div>
+    </div>
+
+    <!-- Live Metrics -->
+    <div id="metricsBar" class="flex items-center gap-1.5 sm:gap-2">
+      <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700/80">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Hits</span>
+        <span id="hitsDisplay" class="text-sm sm:text-base font-black tabular-nums text-emerald-400">0/0</span>
+      </div>
+      <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700/80">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Misses</span>
+        <span id="missesDisplay" class="text-sm sm:text-base font-black tabular-nums text-rose-400">0/∞</span>
+      </div>
+      <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700/80">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Time</span>
+        <span id="timerDisplay" class="text-sm sm:text-base font-black tabular-nums text-emerald-400">02:00</span>
+      </div>
+    </div>
+
+    <!-- Toolbar Controls -->
+    <div id="toolbarActions" class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+      <!-- Setup Controls (Notebook Setup Phase) -->
+      <div id="setupToolbar" class="flex flex-wrap items-center gap-1.5">
+        <div id="timerControlGroup" class="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-800 border border-slate-700">
+          <label for="timerInput" class="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Timer</label>
+          <input id="timerInput" type="number" min="10" max="600" step="10" value="120"
+                 class="w-12 px-1 py-0.5 rounded bg-slate-950 border border-slate-600 text-xs font-bold text-white text-center tabular-nums focus:outline-none focus:border-amber-400" />
+          <span class="text-[10px] text-slate-400">s</span>
+        </div>
+
+        <button id="btnUploadImage" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow flex items-center gap-1.5" title="Upload background image">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <span>Image</span>
+        </button>
+
+        <select id="presetSceneSelect" class="px-2 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 focus:outline-none focus:border-amber-400">
+          <option value="">Starter Scenes…</option>
+          <option value="desk">Desk Scene</option>
+          <option value="living">Living Room</option>
+          <option value="street">City Street</option>
+        </select>
+
+        <span id="boxCounterBadge" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-200 tabular-nums">
+          Hidden Objects: 0
+        </span>
+
+        <button id="btnUndoBox" disabled class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">
+          Undo
+        </button>
+
+        <button id="btnClearBoxes" disabled class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-rose-300">
+          Clear
+        </button>
+
+        <button id="btnStartRound" disabled class="hud-btn px-3 py-1.5 rounded-lg text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 border border-emerald-400 text-white shadow">
+          Start Describing Session
+        </button>
+      </div>
+
+      <!-- Play Controls (Notebook Active Describing Phase) -->
+      <div id="playToolbar" class="hidden flex-wrap items-center gap-1.5">
+        <button id="btnPrevObject" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">
+          ← Prev
+        </button>
+        <button id="btnNextObject" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">
+          Next →
+        </button>
+        <button id="btnSkipObject" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300">
+          Skip Target
+        </button>
+        <button id="btnPause" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">
+          Pause
+        </button>
+        <button id="btnRestart" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">
+          Restart
+        </button>
+        <button id="btnBackToSetup" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300">
+          Back to Setup
+        </button>
+      </div>
+
+      <!-- Phone QR Code Button -->
+      <button id="btnRoomQR" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/60 text-indigo-200 flex items-center gap-1.5">
+        <span id="roomStatusDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="btnRoomQRLabel">Student Phones: 0</span>
+      </button>
+
+      <button id="btnSound" class="hud-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300">
+        🔊 On
+      </button>
+    </div>
+  </header>
+
+  <!-- Notification Banner Overlay (Describer informed when students click) -->
+  <div id="describerNotification" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-5 py-3 rounded-2xl bg-emerald-500 text-slate-950 font-extrabold shadow-2xl border border-emerald-300 notification-alert">
+    <div class="w-7 h-7 rounded-full bg-white flex items-center justify-center text-emerald-600 shrink-0">
+      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+        <polyline points="20 6 9 17 4 12"/>
+      </svg>
+    </div>
+    <div class="leading-tight text-sm">
+      <div id="notifyTextMain">Target Object Clicked!</div>
+      <div id="notifyTextSub" class="text-xs font-medium text-emerald-950">Moving on to the next object...</div>
+    </div>
+  </div>
+
+  <!-- Main Area -->
+  <main id="mainArena" class="relative flex-1 flex flex-col md:flex-row gap-2 p-2 min-h-0 bg-slate-950 overflow-hidden">
+
+    <!-- Notebook Describer View -->
+    <section id="playerPanel" class="relative flex-1 flex flex-col rounded-2xl overflow-hidden border border-amber-500/40 bg-slate-900 shadow-2xl min-h-0 min-w-0">
+      
+      <div class="absolute top-2.5 left-3 z-10 flex items-center gap-2 pointer-events-none">
+        <span id="playerLabelBadge" class="px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-slate-950/85 border border-amber-500/50 text-amber-300 backdrop-blur">
+          Notebook Monitor (Describer Only)
+        </span>
+        <span id="playerSyncPill" class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold bg-slate-950/75 border border-slate-700 text-slate-300">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> <span id="playerSyncText">Room Live</span>
+        </span>
+      </div>
+
+      <!-- Current Object Prompter for Describer -->
+      <div id="describerPromptBox" class="hidden absolute top-12 left-3 z-10 max-w-sm p-3 rounded-xl bg-slate-950/90 border-2 border-amber-500/70 shadow-2xl backdrop-blur">
+        <div class="text-[10px] uppercase font-extrabold tracking-wider text-amber-400">Now Describing:</div>
+        <div id="describerTargetTitle" class="text-base font-black text-white mt-0.5">Object #1 (Highlighted)</div>
+        <div class="text-xs text-slate-400 mt-1">Describe the covered area to students on their phones!</div>
+        <div id="describerTargetNote" class="text-xs italic text-amber-300 bg-amber-500/10 rounded px-1.5 py-1 mt-2 border border-amber-500/20">
+          Waiting for students to click this object...
+        </div>
+      </div>
+
+      <div id="timerOverlayPlayer" class="absolute top-2.5 right-3 z-10 px-3 py-1 rounded-full bg-slate-950/85 border border-emerald-500/40 text-emerald-300 text-sm sm:text-base font-black tabular-nums backdrop-blur pointer-events-none shadow-lg">
+        02:00
+      </div>
+
+      <!-- Setup Empty State -->
+      <div id="setupEmptyPrompt" class="absolute inset-0 z-10 flex items-center justify-center p-6 pointer-events-none">
+        <div class="bg-slate-950/90 border border-slate-700 rounded-2xl p-6 max-w-md text-center backdrop-blur shadow-xl pointer-events-auto">
+          <div class="w-12 h-12 mx-auto mb-3 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>
+            </svg>
+          </div>
+          <h2 class="text-lg font-extrabold text-white mb-1">Upload Your Lesson Image</h2>
+          <p class="text-xs text-slate-400 mb-4">Upload an image or pick a starter scene, then click & drag boxes over hidden objects that students will find.</p>
+          <div class="flex flex-wrap gap-2 justify-center mb-3">
+            <button id="btnUploadEmpty" class="hud-btn px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow">
+              Upload Image File
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-1.5 justify-center pt-2 border-t border-slate-800">
+            <span class="w-full text-[10px] uppercase tracking-wider text-slate-500 font-bold mb-1">Or Quick Scenes</span>
+            <button data-preset="desk" class="preset-quick-btn hud-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200">Cozy Desk</button>
+            <button data-preset="living" class="preset-quick-btn hud-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200">Living Room</button>
+            <button data-preset="street" class="preset-quick-btn hud-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200">City Street</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Drag & Drop Overlay -->
+      <div id="dropZoneOverlay" class="hidden absolute inset-0 z-20 bg-amber-500/15 border-4 border-dashed border-amber-400 rounded-2xl flex items-center justify-center pointer-events-none backdrop-blur-[2px]">
+        <div class="px-5 py-3 rounded-xl bg-slate-950/90 border border-amber-400 text-amber-300 font-extrabold text-sm shadow-xl">
+          Drop image here to load scene
+        </div>
+      </div>
+
+      <!-- Setup Instruction Pill -->
+      <div id="setupHintPill" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-10 px-4 py-1.5 rounded-full bg-slate-950/90 border border-amber-500/50 text-amber-200 text-xs font-semibold backdrop-blur pointer-events-none shadow-lg whitespace-nowrap">
+        Drag on the image to hide Object 1
+      </div>
+
+      <div id="playerCanvasContainer" class="relative flex-1 min-h-0 w-full cursor-crosshair">
+        <canvas id="playerCanvas" class="playfield-canvas"></canvas>
+      </div>
+    </section>
+
+    <!-- Student Phone Join Overlay -->
+    <div id="phoneOverlay" class="hidden absolute inset-0 z-20 bg-slate-950/95 backdrop-blur-sm flex items-center justify-center p-4">
+      <div id="phoneJoinCard" class="bg-slate-900 border border-indigo-500/40 rounded-2xl p-6 max-w-sm w-full text-center shadow-2xl">
+        <div class="w-12 h-12 mx-auto mb-3 rounded-xl bg-indigo-500/15 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>
+          </svg>
+        </div>
+        <h2 class="text-xl font-black text-white mb-1">TargetSpot Student Phone</h2>
+        <p class="text-xs text-slate-400 mb-4">Enter Room Code from the Notebook & your student name:</p>
+        <div class="space-y-3 text-left">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Room Code</label>
+            <input id="phoneRoomInput" type="text" maxlength="8" placeholder="e.g. 1234"
+                   class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-black text-center text-lg tracking-widest uppercase focus:outline-none focus:border-indigo-400" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Your Name / Team</label>
+            <input id="phoneTeamInput" type="text" maxlength="16" placeholder="e.g. Student 1"
+                   class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold text-center text-base focus:outline-none focus:border-indigo-400" />
+          </div>
+          <button id="btnPhoneJoin" class="hud-btn w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-sm shadow-lg">
+            Connect to Describer
+          </button>
+          <p id="phoneJoinStatus" class="text-xs text-center text-slate-400 min-h-[1rem]"></p>
+        </div>
+      </div>
+
+      <div id="phoneWaitingCard" class="hidden bg-slate-900 border border-emerald-500/40 rounded-2xl p-6 max-w-sm w-full text-center shadow-2xl">
+        <div class="w-12 h-12 mx-auto mb-3 rounded-full bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polyline points="20 6 9 17 4 12"/>
+          </svg>
+        </div>
+        <h2 id="phoneConnectedTeamTitle" class="text-xl font-black text-white mb-1">Connected!</h2>
+        <p class="text-xs text-slate-400 mb-3">Listen to the describer! Tap on the object on your image when described.</p>
+        <span id="phoneWaitingRoomBadge" class="inline-block px-3 py-1 rounded-full bg-slate-950 border border-slate-700 text-xs font-bold text-indigo-300">Room ----</span>
+      </div>
+    </div>
+
+    <!-- Notebook QR Modal (For Students to Join) -->
+    <div id="roomQRModal" class="hidden absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-indigo-500/40 rounded-2xl p-6 max-w-md w-full text-center shadow-2xl">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-lg font-black text-white">Connect Student Phones</h2>
+          <button id="btnCloseRoomModal" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold">✕</button>
+        </div>
+        <p class="text-xs text-slate-400 mb-3">Students scan this QR code or enter the Room Code on their phones to view the image and tap objects.</p>
+
+        <div id="hostQRBox" class="qr-box bg-white p-3 rounded-xl inline-block mb-3 shadow-lg"></div>
+
+        <div class="flex items-center justify-center gap-2 mb-3">
+          <span class="text-xs text-slate-400 font-semibold">Room Code:</span>
+          <span id="hostModalRoomCode" class="text-2xl font-black tracking-widest text-amber-400">----</span>
+          <button id="btnCopyJoinLink" class="hud-btn px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
+            Copy URL
+          </button>
+        </div>
+
+        <p id="fileProtocolWarning" class="hidden text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2 mb-3">
+          Running from <code>file://</code>. Push this code to <strong>GitHub Pages</strong> so student phones can reach PeerJS!
+        </p>
+
+        <div class="text-left bg-slate-950/80 border border-slate-800 rounded-xl p-3 mb-3">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Connected Students</span>
+            <span id="hostPeerStatusText" class="text-[11px] font-semibold text-emerald-400">Live</span>
+          </div>
+          <div id="hostTeamsList" class="flex flex-wrap gap-1.5 min-h-[1.5rem]">
+            <span class="text-xs text-slate-500">No student phones connected yet.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="pauseOverlay" class="hidden absolute inset-0 z-30 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl p-6 max-w-sm w-full text-center shadow-2xl">
+        <h2 class="text-2xl font-black text-white mb-2">Paused</h2>
+        <div id="pauseOverlayButtons" class="flex gap-2 justify-center">
+          <button id="btnResumeOverlay" class="hud-btn px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow">
+            Resume
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameOverOverlay" class="hidden absolute inset-0 z-30 bg-slate-950/70 backdrop-blur-[2px] flex items-center justify-center p-4">
+      <div class="bg-slate-900/95 border border-amber-500/40 rounded-2xl p-6 max-w-md w-full text-center shadow-2xl">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 mb-3">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6"/>
+          </svg>
+        </div>
+        <h2 id="gameOverTitle" class="text-2xl font-black text-white mb-1">Session Finished!</h2>
+        <p id="gameOverSubtitle" class="text-sm text-slate-400 mb-4">All covered objects were successfully found!</p>
+
+        <div id="soloFinalStats" class="grid grid-cols-3 gap-2 mb-4">
+          <div class="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Objects Found</div>
+            <div id="finalHitsDisplay" class="text-lg font-black tabular-nums text-emerald-400 mt-0.5">0/0</div>
+          </div>
+          <div class="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Misses</div>
+            <div id="finalMissesDisplay" class="text-lg font-black tabular-nums text-rose-400 mt-0.5">0</div>
+          </div>
+          <div class="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Time</div>
+            <div id="finalTimeDisplay" class="text-lg font-black tabular-nums text-blue-400 mt-0.5">00:00</div>
+          </div>
+        </div>
+
+        <div id="gameOverButtons" class="flex gap-2">
+          <button id="btnPlayAgain" class="hud-btn flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow">
+            Restart Round
+          </button>
+          <button id="btnGameOverSetup" class="hud-btn flex-1 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-sm">
+            Setup New Objects
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    (() => {
+      const STORAGE_KEY_STATE = 'targetspot_described_v1';
+      const PEER_PREFIX = 'ts-descr-';
+      const MAX_BOXES_LIMIT = 15;
+      const MAX_IMG_DIM = 1280;
+      const IMG_JPEG_QUALITY = 0.82;
+
+      const PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#f97316'];
+
+      let viewMode = 'host'; // 'host' | 'phone'
+      let urlRoomParam = '';
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const m = params.get('mode');
+        if (m === 'phone') viewMode = 'phone';
+        urlRoomParam = (params.get('room') || '').trim().toUpperCase();
+      } catch (_) {}
+
+      const isPhoneWindow = viewMode === 'phone';
+      const isHostWindow = viewMode === 'host';
+
+      function generateRoomCode() {
+        return String(Math.floor(1000 + Math.random() * 9000));
+      }
+
+      // Web Audio
+      let audioCtx = null;
+      let soundEnabled = true;
+
+      function playSound(type) {
+        if (!soundEnabled) return;
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (AudioContextClass) audioCtx = new AudioContextClass();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        if (!audioCtx) return;
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === 'hit') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(523.25, now);
+          osc.frequency.setValueAtTime(659.25, now + 0.06);
+          osc.frequency.setValueAtTime(880, now + 0.12);
+          gain.gain.setValueAtTime(0.2, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+          osc.start(now); osc.stop(now + 0.36);
+        } else if (type === 'notify') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(440, now);
+          osc.frequency.setValueAtTime(554.37, now + 0.08);
+          osc.frequency.setValueAtTime(659.25, now + 0.16);
+          osc.frequency.setValueAtTime(880, now + 0.24);
+          gain.gain.setValueAtTime(0.25, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+          osc.start(now); osc.stop(now + 0.52);
+        } else if (type === 'miss') {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(180, now);
+          osc.frequency.linearRampToValueAtTime(110, now + 0.2);
+          gain.gain.setValueAtTime(0.15, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+          osc.start(now); osc.stop(now + 0.23);
+        } else if (type === 'win') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(523.25, now);
+          osc.frequency.setValueAtTime(659.25, now + 0.1);
+          osc.frequency.setValueAtTime(783.99, now + 0.2);
+          osc.frequency.setValueAtTime(1046.5, now + 0.3);
+          gain.gain.setValueAtTime(0.25, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+          osc.start(now); osc.stop(now + 0.72);
+        }
+      }
+
+      // State
+      let loadedImage = null;
+      let lastSyncedImageUrl = null;
+      let isDrawingBox = false;
+      let dragStartNorm = null;
+      let dragCurrentNorm = null;
+      let setupDeleteTargets = [];
+
+      let myStudentId = null;
+      let phoneConnected = false;
+      let phonePeer = null;
+      let phoneHostConn = null;
+
+      let hostPeer = null;
+      let hostPeerReady = false;
+      const studentConnections = new Map();
+
+      const state = {
+        roomCode: generateRoomCode(),
+        phase: 'setup',         // 'setup' | 'play'
+        imageDataUrl: null,
+        boxes: [],              // [{ x, y, w, h, status: 'pending'|'found' }]
+        currentBoxIndex: 0,
+        hits: 0,
+        misses: 0,
+        durationSeconds: 120,
+        timeRemaining: 120,
+        paused: false,
+        gameOver: false,
+        students: {},           // id -> { name, color, score }
+        timestamp: Date.now()
+      };
+
+      function setImageFromDataUrl(dataUrl) {
+        if (!dataUrl) {
+          loadedImage = null;
+          lastSyncedImageUrl = null;
+          return;
+        }
+        if (dataUrl === lastSyncedImageUrl && loadedImage) return;
+        lastSyncedImageUrl = dataUrl;
+        const img = new Image();
+        img.onload = () => {
+          loadedImage = img;
+          updateUI();
+        };
+        img.src = dataUrl;
+      }
+
+      function buildPhonePayload(includeImage = false) {
+        const payload = {
+          type: 'HOST_STATE',
+          roomCode: state.roomCode,
+          phase: state.phase,
+          totalBoxes: state.boxes.length,
+          timeRemaining: state.timeRemaining,
+          paused: state.paused,
+          gameOver: state.gameOver,
+          currentBoxIndex: state.currentBoxIndex,
+        };
+        if (includeImage && state.imageDataUrl) {
+          payload.imageDataUrl = state.imageDataUrl;
+        }
+        return payload;
+      }
+
+      function broadcastToPhones(includeImage = false) {
+        if (!isHostWindow || studentConnections.size === 0) return;
+        const msg = buildPhonePayload(includeImage);
+        studentConnections.forEach(conn => {
+          if (conn && conn.open) {
+            try { conn.send(msg); } catch (_) {}
+          }
+        });
+      }
+
+      function showDescriberNotification(studentName, targetNum) {
+        const notify = document.getElementById('describerNotification');
+        const mainText = document.getElementById('notifyTextMain');
+        const subText = document.getElementById('notifyTextSub');
+        
+        mainText.textContent = `${studentName} found Object #${targetNum}!`;
+        subText.textContent = `Moving on to next described target...`;
+        
+        notify.classList.remove('hidden');
+        playSound('notify');
+
+        setTimeout(() => {
+          notify.classList.add('hidden');
+        }, 3400);
+      }
+
+      // Networking Init
+      function initHostPeer() {
+        if (!isHostWindow || typeof Peer === 'undefined') return;
+        try {
+          hostPeer = new Peer(PEER_PREFIX + state.roomCode);
+          hostPeer.on('open', () => {
+            hostPeerReady = true;
+            roomStatusDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+            renderQRCodes();
+            updateUI();
+          });
+
+          hostPeer.on('connection', (conn) => {
+            conn.on('data', (data) => {
+              if (!data || typeof data !== 'object') return;
+              if (data.type === 'JOIN') {
+                const sId = data.studentId || 'st_' + Math.random().toString(36).slice(2, 7);
+                const sName = (data.studentName || 'Student').trim().slice(0, 16);
+                const colorIdx = Object.keys(state.students).length % PALETTE.length;
+
+                state.students[sId] = {
+                  id: sId,
+                  name: sName,
+                  color: PALETTE[colorIdx],
+                  hits: 0
+                };
+                studentConnections.set(sId, conn);
+
+                try {
+                  conn.send({ type: 'JOIN_ACK', studentId: sId, student: state.students[sId] });
+                  conn.send(buildPhonePayload(true));
+                } catch (_) {}
+
+                updateUI();
+              } else if (data.type === 'TAP_ATTEMPT') {
+                handleStudentTap(data.studentId, data.nx, data.ny, conn);
+              }
+            });
+
+            conn.on('close', () => {
+              for (const [sid, c] of studentConnections.entries()) {
+                if (c === conn) {
+                  studentConnections.delete(sid);
+                  delete state.students[sid];
+                }
+              }
+              updateUI();
+            });
+          });
+
+          hostPeer.on('error', (err) => {
+            if (err && err.type === 'unavailable-id') {
+              state.roomCode = generateRoomCode();
+              initHostPeer();
+            }
+          });
+        } catch (_) {}
+      }
+
+      function connectStudentPhone() {
+        const room = phoneRoomInput.value.trim().toUpperCase();
+        const studentName = phoneTeamInput.value.trim() || 'Student';
+        if (!room) {
+          phoneJoinStatus.textContent = 'Please enter Room Code.';
+          return;
+        }
+        if (typeof Peer === 'undefined') {
+          phoneJoinStatus.textContent = 'Network library missing.';
+          return;
+        }
+
+        btnPhoneJoin.disabled = true;
+        phoneJoinStatus.textContent = `Connecting to Describer Room ${room}…`;
+
+        if (!myStudentId) {
+          myStudentId = 'st_' + Math.random().toString(36).slice(2, 8);
+        }
+
+        try {
+          if (phonePeer) phonePeer.destroy();
+          phonePeer = new Peer();
+          phonePeer.on('open', () => {
+            const conn = phonePeer.connect(PEER_PREFIX + room, { reliable: true });
+            phoneHostConn = conn;
+
+            conn.on('open', () => {
+              conn.send({ type: 'JOIN', studentId: myStudentId, studentName });
+            });
+
+            conn.on('data', (data) => {
+              if (!data || typeof data !== 'object') return;
+              if (data.type === 'JOIN_ACK') {
+                phoneConnected = true;
+                myStudentId = data.studentId;
+                state.roomCode = room;
+                phoneConnectedTeamTitle.textContent = `Connected as ${data.student.name}`;
+                phoneWaitingRoomBadge.textContent = `Room ${room}`;
+                updateUI();
+              } else if (data.type === 'HOST_STATE') {
+                applySyncedState(data);
+              } else if (data.type === 'FEEDBACK') {
+                if (data.hit) {
+                  playSound('hit');
+                } else {
+                  playSound('miss');
+                }
+              }
+            });
+
+            conn.on('close', () => {
+              phoneConnected = false;
+              btnPhoneJoin.disabled = false;
+              phoneJoinStatus.textContent = 'Connection lost. Reconnect.';
+              updateUI();
+            });
+          });
+
+          phonePeer.on('error', () => {
+            btnPhoneJoin.disabled = false;
+            phoneJoinStatus.textContent = `Room ${room} not found.`;
+          });
+        } catch (_) {
+          btnPhoneJoin.disabled = false;
+        }
+      }
+
+      function handleStudentTap(studentId, nx, ny, conn) {
+        if (!isHostWindow || state.phase !== 'play' || state.paused || state.gameOver) return;
+        const student = state.students[studentId];
+        if (!student) return;
+
+        const activeBox = state.boxes[state.currentBoxIndex];
+        if (!activeBox) return;
+
+        // Check bounding box
+        const isHit = (
+          nx >= activeBox.x &&
+          nx <= activeBox.x + activeBox.w &&
+          ny >= activeBox.y &&
+          ny <= activeBox.y + activeBox.h
+        );
+
+        if (isHit) {
+          activeBox.status = 'found';
+          state.hits++;
+          student.hits++;
+
+          try { conn.send({ type: 'FEEDBACK', hit: true }); } catch (_) {}
+          showDescriberNotification(student.name, state.currentBoxIndex + 1);
+
+          // Advance to next target
+          const nextIdx = state.boxes.findIndex((b, idx) => idx > state.currentBoxIndex && b.status === 'pending');
+          if (nextIdx !== -1) {
+            state.currentBoxIndex = nextIdx;
+          } else {
+            // Check if any pending remaining
+            const anyPend = state.boxes.findIndex(b => b.status === 'pending');
+            if (anyPend !== -1) {
+              state.currentBoxIndex = anyPend;
+            } else {
+              state.gameOver = true;
+              playSound('win');
+            }
+          }
+          broadcastToPhones(false);
+          updateUI();
+        } else {
+          state.misses++;
+          try { conn.send({ type: 'FEEDBACK', hit: false }); } catch (_) {}
+          playSound('miss');
+          updateUI();
+        }
+      }
+
+      function applySyncedState(payload) {
+        if (!payload) return;
+        state.roomCode = payload.roomCode;
+        state.phase = payload.phase;
+        if (payload.imageDataUrl) {
+          state.imageDataUrl = payload.imageDataUrl;
+          setImageFromDataUrl(payload.imageDataUrl);
+        }
+        state.timeRemaining = payload.timeRemaining;
+        state.paused = payload.paused;
+        state.gameOver = payload.gameOver;
+        state.currentBoxIndex = payload.currentBoxIndex;
+        updateUI();
+      }
+
+      // DOM Elements
+      const imageUploadInput = document.getElementById('imageUploadInput');
+      const playerPanel = document.getElementById('playerPanel');
+      const playerCanvas = document.getElementById('playerCanvas');
+      const playerCanvasContainer = document.getElementById('playerCanvasContainer');
+      const dropZoneOverlay = document.getElementById('dropZoneOverlay');
+      const pCtx = playerCanvas.getContext('2d');
+
+      const modeBadge = document.getElementById('modeBadge');
+      const playerLabelBadge = document.getElementById('playerLabelBadge');
+      const hitsDisplay = document.getElementById('hitsDisplay');
+      const missesDisplay = document.getElementById('missesDisplay');
+      const timerDisplay = document.getElementById('timerDisplay');
+      const timerOverlayPlayer = document.getElementById('timerOverlayPlayer');
+      const timerInput = document.getElementById('timerInput');
+
+      const setupToolbar = document.getElementById('setupToolbar');
+      const playToolbar = document.getElementById('playToolbar');
+      const btnUploadImage = document.getElementById('btnUploadImage');
+      const btnUploadEmpty = document.getElementById('btnUploadEmpty');
+      const boxCounterBadge = document.getElementById('boxCounterBadge');
+      const btnUndoBox = document.getElementById('btnUndoBox');
+      const btnClearBoxes = document.getElementById('btnClearBoxes');
+      const btnStartRound = document.getElementById('btnStartRound');
+
+      const btnPrevObject = document.getElementById('btnPrevObject');
+      const btnNextObject = document.getElementById('btnNextObject');
+      const btnSkipObject = document.getElementById('btnSkipObject');
+      const btnPause = document.getElementById('btnPause');
+      const btnRestart = document.getElementById('btnRestart');
+      const btnBackToSetup = document.getElementById('btnBackToSetup');
+      const btnRoomQR = document.getElementById('btnRoomQR');
+      const roomStatusDot = document.getElementById('roomStatusDot');
+      const btnRoomQRLabel = document.getElementById('btnRoomQRLabel');
+      const btnSound = document.getElementById('btnSound');
+
+      const describerPromptBox = document.getElementById('describerPromptBox');
+      const describerTargetTitle = document.getElementById('describerTargetTitle');
+      const describerTargetNote = document.getElementById('describerTargetNote');
+
+      const setupEmptyPrompt = document.getElementById('setupEmptyPrompt');
+      const setupHintPill = document.getElementById('setupHintPill');
+
+      const phoneOverlay = document.getElementById('phoneOverlay');
+      const phoneJoinCard = document.getElementById('phoneJoinCard');
+      const phoneWaitingCard = document.getElementById('phoneWaitingCard');
+      const phoneRoomInput = document.getElementById('phoneRoomInput');
+      const phoneTeamInput = document.getElementById('phoneTeamInput');
+      const btnPhoneJoin = document.getElementById('btnPhoneJoin');
+      const phoneJoinStatus = document.getElementById('phoneJoinStatus');
+      const phoneConnectedTeamTitle = document.getElementById('phoneConnectedTeamTitle');
+      const phoneWaitingRoomBadge = document.getElementById('phoneWaitingRoomBadge');
+
+      const roomQRModal = document.getElementById('roomQRModal');
+      const btnCloseRoomModal = document.getElementById('btnCloseRoomModal');
+      const hostQRBox = document.getElementById('hostQRBox');
+      const hostModalRoomCode = document.getElementById('hostModalRoomCode');
+      const btnCopyJoinLink = document.getElementById('btnCopyJoinLink');
+      const fileProtocolWarning = document.getElementById('fileProtocolWarning');
+      const hostPeerStatusText = document.getElementById('hostPeerStatusText');
+      const hostTeamsList = document.getElementById('hostTeamsList');
+
+      const pauseOverlay = document.getElementById('pauseOverlay');
+      const btnResumeOverlay = document.getElementById('btnResumeOverlay');
+
+      const gameOverOverlay = document.getElementById('gameOverOverlay');
+      const finalHitsDisplay = document.getElementById('finalHitsDisplay');
+      const finalMissesDisplay = document.getElementById('finalMissesDisplay');
+      const finalTimeDisplay = document.getElementById('finalTimeDisplay');
+      const btnPlayAgain = document.getElementById('btnPlayAgain');
+      const btnGameOverSetup = document.getElementById('btnGameOverSetup');
+
+      function getPhoneJoinUrl() {
+        const url = new URL(window.location.href);
+        url.searchParams.set('mode', 'phone');
+        url.searchParams.set('room', state.roomCode);
+        return url.toString();
+      }
+
+      function renderQRCodes() {
+        if (typeof QRCode === 'undefined' || !hostQRBox) return;
+        hostQRBox.innerHTML = '';
+        try {
+          new QRCode(hostQRBox, {
+            text: getPhoneJoinUrl(),
+            width: 180,
+            height: 180,
+            colorDark: '#020617',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
+          });
+        } catch (_) {}
+      }
+
+      function resizeCanvas() {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = playerCanvas.parentElement.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+        playerCanvas.width = Math.round(rect.width * dpr);
+        playerCanvas.height = Math.round(rect.height * dpr);
+        pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resizeCanvas);
+
+      function getDisplayedImageRect(canvasW, canvasH) {
+        if (!loadedImage) return null;
+        const imgAspect = loadedImage.naturalWidth / loadedImage.naturalHeight;
+        const canvasAspect = canvasW / canvasH;
+        let drawW, drawH, offsetX, offsetY;
+
+        if (imgAspect > canvasAspect) {
+          drawW = canvasW;
+          drawH = canvasW / imgAspect;
+          offsetX = 0;
+          offsetY = (canvasH - drawH) / 2;
+        } else {
+          drawH = canvasH;
+          drawW = canvasH * imgAspect;
+          offsetX = (canvasW - drawW) / 2;
+          offsetY = 0;
+        }
+        return { x: offsetX, y: offsetY, w: drawW, h: drawH };
+      }
+
+      function handleImageFile(file) {
+        if (!file || !file.type.startsWith('image/')) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const rawImg = new Image();
+          rawImg.onload = () => {
+            let targetW = rawImg.naturalWidth;
+            let targetH = rawImg.naturalHeight;
+            if (targetW > MAX_IMG_DIM || targetH > MAX_IMG_DIM) {
+              const scale = MAX_IMG_DIM / Math.max(targetW, targetH);
+              targetW = Math.round(targetW * scale);
+              targetH = Math.round(targetH * scale);
+            }
+            const off = document.createElement('canvas');
+            off.width = targetW;
+            off.height = targetH;
+            const oCtx = off.getContext('2d');
+            oCtx.drawImage(rawImg, 0, 0, targetW, targetH);
+
+            const compressedUrl = off.toDataURL('image/jpeg', IMG_JPEG_QUALITY);
+            state.imageDataUrl = compressedUrl;
+            state.boxes = [];
+            state.currentBoxIndex = 0;
+            state.phase = 'setup';
+            state.gameOver = false;
+            state.paused = false;
+            state.misses = 0;
+            state.hits = 0;
+            setImageFromDataUrl(compressedUrl);
+            updateUI();
+            broadcastToPhones(true);
+          };
+          rawImg.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      }
+
+      function formatTime(sec) {
+        const clamped = Math.max(0, Math.ceil(sec));
+        const m = Math.floor(clamped / 60);
+        const s = clamped % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+
+      function updateUI() {
+        const total = state.boxes.length;
+        hitsDisplay.textContent = `${state.hits}/${total}`;
+        missesDisplay.textContent = String(state.misses);
+
+        const formatted = formatTime(state.timeRemaining);
+        timerDisplay.textContent = formatted;
+        timerOverlayPlayer.textContent = formatted;
+
+        if (isHostWindow) {
+          if (state.phase === 'setup') {
+            modeBadge.textContent = 'Notebook: Setup Mode';
+            playerLabelBadge.textContent = 'Notebook (Hidden Object Setup)';
+            setupToolbar.classList.remove('hidden');
+            setupToolbar.classList.add('flex');
+            playToolbar.classList.add('hidden');
+            describerPromptBox.classList.add('hidden');
+            boxCounterBadge.textContent = `Hidden Objects: ${total}`;
+            btnUndoBox.disabled = total === 0;
+            btnClearBoxes.disabled = total === 0;
+            btnStartRound.disabled = !loadedImage || total === 0;
+            setupEmptyPrompt.classList.toggle('hidden', Boolean(loadedImage));
+            setupHintPill.classList.toggle('hidden', !loadedImage);
+            if (loadedImage) {
+              setupHintPill.textContent = total === 0
+                ? "Click & Drag a box over Object 1"
+                : `${total} hidden object${total > 1 ? 's' : ''} set — drag more or Start Round`;
+            }
+          } else {
+            modeBadge.textContent = 'Notebook: Describing';
+            playerLabelBadge.textContent = 'Notebook: Describer Screen';
+            setupToolbar.classList.add('hidden');
+            playToolbar.classList.remove('hidden');
+            playToolbar.classList.add('flex');
+            setupEmptyPrompt.classList.add('hidden');
+            setupHintPill.classList.add('hidden');
+
+            // Describer Prompt box
+            describerPromptBox.classList.remove('hidden');
+            describerTargetTitle.textContent = `Target Area #${state.currentBoxIndex + 1} of ${total}`;
+            const curBox = state.boxes[state.currentBoxIndex];
+            describerTargetNote.textContent = curBox && curBox.status === 'found'
+              ? "✓ Found! Advance to next target."
+              : "Describe this covered area to the students!";
+          }
+
+          const sCount = Object.keys(state.students).length;
+          btnRoomQRLabel.textContent = `Student Phones: ${sCount}`;
+          hostModalRoomCode.textContent = state.roomCode;
+          fileProtocolWarning.classList.toggle('hidden', window.location.protocol !== 'file:');
+
+          hostTeamsList.innerHTML = sCount === 0
+            ? '<span class="text-xs text-slate-500">No student phones connected yet.</span>'
+            : Object.values(state.students).map(s => `
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-bold bg-slate-800 border border-slate-700 text-white">
+                  <span class="w-2 h-2 rounded-full" style="background:${s.color}"></span>
+                  <span>${s.name} (${s.hits} found)</span>
+                </span>
+              `).join('');
+        }
+
+        if (isPhoneWindow) {
+          setupEmptyPrompt.classList.add('hidden');
+          setupHintPill.classList.add('hidden');
+          const showOverlay = !phoneConnected || state.phase !== 'play';
+          phoneOverlay.classList.toggle('hidden', !showOverlay);
+          phoneJoinCard.classList.toggle('hidden', phoneConnected);
+          phoneWaitingCard.classList.toggle('hidden', !phoneConnected || state.phase === 'play');
+        }
+
+        pauseOverlay.classList.toggle('hidden', !state.paused || state.gameOver);
+        gameOverOverlay.classList.toggle('hidden', !state.gameOver);
+
+        if (state.gameOver) {
+          finalHitsDisplay.textContent = `${state.hits}/${total}`;
+          finalMissesDisplay.textContent = String(state.misses);
+          finalTimeDisplay.textContent = formatTime(state.timeRemaining);
+        }
+      }
+
+      function startRound() {
+        if (!loadedImage || state.boxes.length === 0) return;
+        state.phase = 'play';
+        state.currentBoxIndex = 0;
+        state.hits = 0;
+        state.misses = 0;
+        state.boxes.forEach(b => b.status = 'pending');
+        state.durationSeconds = Math.max(10, parseInt(timerInput.value, 10) || 120);
+        state.timeRemaining = state.durationSeconds;
+        state.paused = false;
+        state.gameOver = false;
+        roomQRModal.classList.add('hidden');
+        updateUI();
+        broadcastToPhones(true);
+      }
+
+      function backToSetup() {
+        state.phase = 'setup';
+        state.paused = false;
+        state.gameOver = false;
+        updateUI();
+        broadcastToPhones(true);
+      }
+
+      function pointerToImageNorm(e) {
+        const rect = playerCanvas.getBoundingClientRect();
+        const imgRect = getDisplayedImageRect(rect.width, rect.height);
+        if (!imgRect) return null;
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const nx = (px - imgRect.x) / imgRect.w;
+        const ny = (py - imgRect.y) / imgRect.h;
+        return {
+          px, py,
+          nx: Math.max(0, Math.min(1, nx)),
+          ny: Math.max(0, Math.min(1, ny)),
+          insideImage: nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1
+        };
+      }
+
+      playerCanvas.addEventListener('pointerdown', (e) => {
+        if (!loadedImage) return;
+        const pt = pointerToImageNorm(e);
+        if (!pt) return;
+
+        if (isHostWindow && state.phase === 'setup') {
+          for (let i = setupDeleteTargets.length - 1; i >= 0; i--) {
+            const t = setupDeleteTargets[i];
+            if (Math.hypot(pt.px - t.cx, pt.py - t.cy) <= t.r + 4) {
+              state.boxes.splice(t.idx, 1);
+              updateUI();
+              return;
+            }
+          }
+          if (!pt.insideImage || state.boxes.length >= MAX_BOXES_LIMIT) return;
+          isDrawingBox = true;
+          dragStartNorm = { x: pt.nx, y: pt.ny };
+          dragCurrentNorm = { x: pt.nx, y: pt.ny };
+          playerCanvas.setPointerCapture(e.pointerId);
+        } else if (isPhoneWindow && state.phase === 'play' && !state.paused && !state.gameOver) {
+          // Student tapping on phone image
+          if (phoneHostConn && phoneHostConn.open) {
+            phoneHostConn.send({ type: 'TAP_ATTEMPT', studentId: myStudentId, nx: pt.nx, ny: pt.ny });
+          }
+        }
+      });
+
+      playerCanvas.addEventListener('pointermove', (e) => {
+        if (!isDrawingBox || state.phase !== 'setup') return;
+        const pt = pointerToImageNorm(e);
+        if (!pt) return;
+        dragCurrentNorm = { x: pt.nx, y: pt.ny };
+      });
+
+      function finishBoxDrag(e) {
+        if (!isDrawingBox) return;
+        isDrawingBox = false;
+        if (dragStartNorm && dragCurrentNorm && state.boxes.length < MAX_BOXES_LIMIT) {
+          const x = Math.min(dragStartNorm.x, dragCurrentNorm.x);
+          const y = Math.min(dragStartNorm.y, dragCurrentNorm.y);
+          const w = Math.abs(dragCurrentNorm.x - dragStartNorm.x);
+          const h = Math.abs(dragCurrentNorm.y - dragStartNorm.y);
+          if (w >= 0.02 && h >= 0.02) {
+            state.boxes.push({ x, y, w, h, status: 'pending' });
+            updateUI();
+          }
+        }
+        dragStartNorm = null;
+        dragCurrentNorm = null;
+        try { playerCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+      }
+
+      playerCanvas.addEventListener('pointerup', finishBoxDrag);
+      playerCanvas.addEventListener('pointercancel', finishBoxDrag);
+
+      // Simulation loop
+      let lastFrameTime = performance.now();
+      function gameLoop(now) {
+        const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+        lastFrameTime = now;
+
+        if (isHostWindow && state.phase === 'play' && !state.paused && !state.gameOver) {
+          state.timeRemaining = Math.max(0, state.timeRemaining - dt);
+          if (state.timeRemaining <= 0) {
+            state.gameOver = true;
+            playSound('miss');
+            updateUI();
+          }
+        }
+
+        renderCanvas(now);
+        requestAnimationFrame(gameLoop);
+      }
+
+      function drawTargetBox(ctx, imgRect, box, label, color, fill, isCurrent, showDelete = false, boxIdx = -1) {
+        const bx = imgRect.x + box.x * imgRect.w;
+        const by = imgRect.y + box.y * imgRect.h;
+        const bw = box.w * imgRect.w;
+        const bh = box.h * imgRect.h;
+
+        ctx.save();
+        ctx.fillStyle = fill;
+        ctx.fillRect(bx, by, bw, bh);
+
+        ctx.lineWidth = isCurrent ? 4 : 2.5;
+        ctx.strokeStyle = color;
+        if (isCurrent) {
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 12;
+        }
+        ctx.strokeRect(bx, by, bw, bh);
+        ctx.shadowBlur = 0;
+
+        if (label) {
+          const r = 12;
+          const cx = bx + 15;
+          const cy = by + 15;
+          ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fillStyle = color; ctx.fill();
+          ctx.font = '800 11px Inter, sans-serif';
+          ctx.fillStyle = '#020617';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(label, cx, cy + 0.5);
+        }
+
+        if (showDelete && boxIdx >= 0) {
+          const dr = 10;
+          const dx = bx + bw - 14;
+          const dy = by + 14;
+          ctx.beginPath(); ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+          ctx.fillStyle = '#ef4444'; ctx.fill();
+          ctx.font = '800 12px Inter, sans-serif';
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('×', dx, dy + 0.5);
+          setupDeleteTargets.push({ idx: boxIdx, cx: dx, cy: dy, r: dr });
+        }
+        ctx.restore();
+      }
+
+      function renderCanvas(nowMs) {
+        const w = playerCanvas.width / (window.devicePixelRatio || 1);
+        const h = playerCanvas.height / (window.devicePixelRatio || 1);
+        pCtx.clearRect(0, 0, w, h);
+        pCtx.fillStyle = '#020617';
+        pCtx.fillRect(0, 0, w, h);
+
+        const imgRect = getDisplayedImageRect(w, h);
+        if (!imgRect) return;
+
+        pCtx.drawImage(loadedImage, imgRect.x, imgRect.y, imgRect.w, imgRect.h);
+
+        // Describer Laptop Setup View
+        if (isHostWindow && state.phase === 'setup') {
+          setupDeleteTargets = [];
+          state.boxes.forEach((box, idx) => {
+            drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#fbbf24', 'rgba(245, 158, 11, 0.22)', false, true, idx);
+          });
+          if (isDrawingBox && dragStartNorm && dragCurrentNorm) {
+            const preview = {
+              x: Math.min(dragStartNorm.x, dragCurrentNorm.x),
+              y: Math.min(dragStartNorm.y, dragCurrentNorm.y),
+              w: Math.abs(dragCurrentNorm.x - dragStartNorm.x),
+              h: Math.abs(dragCurrentNorm.y - dragStartNorm.y)
+            };
+            drawTargetBox(pCtx, imgRect, preview, String(state.boxes.length + 1), '#38bdf8', 'rgba(56, 189, 248, 0.25)', true);
+          }
+        }
+
+        // Describer Active Prompter View (Shows covered target areas)
+        if (isHostWindow && state.phase === 'play') {
+          state.boxes.forEach((box, idx) => {
+            const isCurrent = idx === state.currentBoxIndex;
+            if (box.status === 'found') {
+              drawTargetBox(pCtx, imgRect, box, '✓', '#10b981', 'rgba(16, 185, 129, 0.15)', false);
+            } else if (isCurrent) {
+              const pulse = 0.2 + 0.1 * Math.sin(nowMs / 180);
+              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#f59e0b', `rgba(245, 158, 11, ${pulse})`, true);
+            } else {
+              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#475569', 'rgba(71, 85, 105, 0.1)', false);
+            }
+          });
+        }
+
+        // NOTE: On Student Phones, the image is shown completely clean without any boxes!
+      }
+
+      // Procedural Starter Scenes
+      function generatePresetScene(presetKey) {
+        const w = 1280, h = 800;
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const g = c.getContext('2d');
+
+        const rr = (x, y, rw, rh, r, fill, stroke) => {
+          g.beginPath(); g.roundRect(x, y, rw, rh, r);
+          if (fill) { g.fillStyle = fill; g.fill(); }
+          if (stroke) { g.strokeStyle = stroke; g.lineWidth = 3; g.stroke(); }
+        };
+
+        if (presetKey === 'desk') {
+          g.fillStyle = '#1e293b'; g.fillRect(0, 0, w, 500);
+          g.fillStyle = '#78350f'; g.fillRect(0, 500, w, 300);
+          rr(60, 50, 260, 260, 10, '#0ea5e9', '#e2e8f0');
+          g.fillStyle = '#bae6fd'; g.beginPath(); g.arc(240, 120, 32, 0, Math.PI * 2); g.fill();
+          rr(840, 60, 360, 240, 8, '#b45309', '#451a03');
+          rr(870, 90, 80, 80, 4, '#fde047');
+          rr(975, 100, 80, 80, 4, '#f472b6');
+          rr(1080, 85, 85, 85, 4, '#34d399');
+          rr(430, 300, 380, 230, 14, '#0f172a', '#64748b');
+          rr(448, 318, 344, 194, 6, '#1d4ed8');
+          rr(900, 470, 82, 95, 12, '#ef4444', '#991b1b');
+        } else if (presetKey === 'living') {
+          g.fillStyle = '#312e81'; g.fillRect(0, 0, w, 520);
+          g.fillStyle = '#451a03'; g.fillRect(0, 520, w, 280);
+          g.fillStyle = '#be123c'; g.beginPath(); g.ellipse(640, 670, 440, 95, 0, 0, Math.PI * 2); g.fill();
+          rr(430, 65, 340, 210, 6, '#fef3c7', '#b45309');
+          rr(950, 90, 250, 430, 8, '#78350f', '#451a03');
+          rr(240, 350, 620, 190, 28, '#0f766e', '#115e59');
+          rr(430, 560, 320, 95, 14, '#92400e', '#451a03');
+        } else {
+          g.fillStyle = '#0284c7'; g.fillRect(0, 0, w, 470);
+          g.fillStyle = '#facc15'; g.beginPath(); g.arc(1120, 100, 52, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#cbd5e1'; g.fillRect(0, 470, w, 85);
+          g.fillStyle = '#1e293b'; g.fillRect(0, 555, w, 245);
+          rr(70, 140, 360, 330, 6, '#fda4af', '#be123c');
+          rr(470, 70, 340, 400, 6, '#3b82f6', '#1d4ed8');
+          rr(855, 110, 68, 155, 12, '#0f172a', '#64748b');
+          g.fillStyle = '#ef4444'; g.beginPath(); g.arc(889, 145, 16, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#facc15'; g.beginPath(); g.arc(889, 188, 16, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#22c55e'; g.beginPath(); g.arc(889, 231, 16, 0, Math.PI * 2); g.fill();
+        }
+        return c.toDataURL('image/jpeg', 0.85);
+      }
+
+      function loadPresetScene(presetKey) {
+        if (!presetKey || !isHostWindow) return;
+        const dataUrl = generatePresetScene(presetKey);
+        state.imageDataUrl = dataUrl;
+        state.boxes = [];
+        state.currentBoxIndex = 0;
+        state.phase = 'setup';
+        state.gameOver = false;
+        state.paused = false;
+        isDrawingBox = false;
+        setImageFromDataUrl(dataUrl);
+        updateUI();
+      }
+
+      // Toolbar / Events binding
+      btnUploadImage.addEventListener('click', () => imageUploadInput.click());
+      btnUploadEmpty.addEventListener('click', () => imageUploadInput.click());
+      imageUploadInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (file) handleImageFile(file);
+        e.target.value = '';
+      });
+
+      presetSceneSelect.addEventListener('change', (e) => {
+        if (e.target.value) { loadPresetScene(e.target.value); e.target.value = ''; }
+      });
+
+      document.querySelectorAll('.preset-quick-btn').forEach(btn => {
+        btn.addEventListener('click', () => loadPresetScene(btn.dataset.preset));
+      });
+
+      btnUndoBox.addEventListener('click', () => {
+        if (state.boxes.length > 0) { state.boxes.pop(); updateUI(); }
+      });
+
+      btnClearBoxes.addEventListener('click', () => {
+        state.boxes = []; updateUI();
+      });
+
+      btnStartRound.addEventListener('click', startRound);
+      btnRestart.addEventListener('click', startRound);
+      btnPlayAgain.addEventListener('click', startRound);
+      btnBackToSetup.addEventListener('click', backToSetup);
+      btnGameOverSetup.addEventListener('click', backToSetup);
+
+      btnPrevObject.addEventListener('click', () => {
+        if (state.currentBoxIndex > 0) {
+          state.currentBoxIndex--; updateUI(); broadcastToPhones(false);
+        }
+      });
+      btnNextObject.addEventListener('click', () => {
+        if (state.currentBoxIndex < state.boxes.length - 1) {
+          state.currentBoxIndex++; updateUI(); broadcastToPhones(false);
+        }
+      });
+      btnSkipObject.addEventListener('click', () => {
+        if (state.currentBoxIndex < state.boxes.length - 1) {
+          state.currentBoxIndex++; updateUI(); broadcastToPhones(false);
+        }
+      });
+
+      btnPause.addEventListener('click', () => {
+        state.paused = !state.paused; updateUI(); broadcastToPhones(false);
+      });
+      btnResumeOverlay.addEventListener('click', () => {
+        state.paused = false; updateUI(); broadcastToPhones(false);
+      });
+
+      btnRoomQR.addEventListener('click', () => {
+        renderQRCodes();
+        roomQRModal.classList.remove('hidden');
+      });
+
+      btnCloseRoomModal.addEventListener('click', () => {
+        roomQRModal.classList.add('hidden');
+      });
+
+      btnCopyJoinLink.addEventListener('click', () => {
+        const url = getPhoneJoinUrl();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(() => {
+            btnCopyJoinLink.textContent = 'Copied!';
+            setTimeout(() => { btnCopyJoinLink.textContent = 'Copy URL'; }, 1500);
+          });
+        }
+      });
+
+      btnPhoneJoin.addEventListener('click', connectStudentPhone);
+      phoneTeamInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') connectStudentPhone();
+      });
+
+      btnSound.addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        btnSound.textContent = soundEnabled ? '🔊 On' : '🔇 Off';
+      });
+
+      // Drag & Drop
+      playerPanel.addEventListener('dragover', (e) => {
+        if (!isHostWindow || state.phase !== 'setup') return;
+        e.preventDefault();
+        dropZoneOverlay.classList.remove('hidden');
+      });
+      playerPanel.addEventListener('dragleave', (e) => {
+        if (e.relatedTarget && playerPanel.contains(e.relatedTarget)) return;
+        dropZoneOverlay.classList.add('hidden');
+      });
+      playerPanel.addEventListener('drop', (e) => {
+        dropZoneOverlay.classList.add('hidden');
+        if (!isHostWindow || state.phase !== 'setup') return;
+        e.preventDefault();
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) handleImageFile(file);
+      });
+
+      window.addEventListener('load', () => {
+        resizeCanvas();
+        if (isHostWindow) {
+          initHostPeer();
+        } else if (isPhoneWindow) {
+          if (urlRoomParam) {
+            phoneRoomInput.value = urlRoomParam;
+          }
+        }
+        updateUI();
+        lastFrameTime = performance.now();
+        requestAnimationFrame(gameLoop);
+      });
+    })();
+  </script>
+</body>
+</html>
