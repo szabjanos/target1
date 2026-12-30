@@ -110,6 +110,10 @@
         <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Misses</span>
         <span id="missesDisplay" class="text-sm sm:text-base font-black tabular-nums text-rose-400">0/∞</span>
       </div>
+      <div id="myScorePill" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-950/90 border border-indigo-500/60">
+        <span class="text-[10px] uppercase tracking-wider text-indigo-300 font-semibold">My Score</span>
+        <span id="myScoreDisplay" class="text-sm sm:text-base font-black tabular-nums text-amber-400">0</span>
+      </div>
       <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700/80">
         <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Time</span>
         <span id="timerDisplay" class="text-sm sm:text-base font-black tabular-nums text-emerald-400">02:00</span>
@@ -270,6 +274,13 @@
         Drag on the image to hide Object 1
       </div>
 
+      <!-- Phone Zoom Controls -->
+      <div id="phoneZoomControls" class="hidden absolute bottom-3 right-3 z-10 flex items-center gap-1 bg-slate-950/90 border border-slate-700 rounded-xl p-1 backdrop-blur shadow-lg">
+        <button id="btnZoomOut" class="hud-btn w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-black text-base flex items-center justify-center" title="Zoom Out">−</button>
+        <button id="btnZoomReset" class="hud-btn px-2 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs tabular-nums" title="Reset Zoom">1.0×</button>
+        <button id="btnZoomIn" class="hud-btn w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-black text-base flex items-center justify-center" title="Zoom In">+</button>
+      </div>
+
       <div id="playerCanvasContainer" class="relative flex-1 min-h-0 w-full cursor-crosshair">
         <canvas id="playerCanvas" class="playfield-canvas"></canvas>
       </div>
@@ -388,6 +399,8 @@
           </div>
         </div>
 
+        <div id="podiumContainer" class="mb-4"></div>
+
         <div id="gameOverButtons" class="flex gap-2">
           <button id="btnPlayAgain" class="hud-btn flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow">
             Restart Round
@@ -396,6 +409,9 @@
             Setup New Objects
           </button>
         </div>
+        <p id="phoneGameOverNote" class="hidden text-xs text-slate-400 italic mt-2">
+          Waiting for describer to start a new round…
+        </p>
       </div>
     </div>
 
@@ -408,6 +424,8 @@
       const MAX_BOXES_LIMIT = 15;
       const MAX_IMG_DIM = 1280;
       const IMG_JPEG_QUALITY = 0.82;
+      const POINTS_HIT = 100;
+      const POINTS_MISS = 25;
 
       const PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#f97316'];
 
@@ -538,6 +556,9 @@
           roomCode: state.roomCode,
           phase: state.phase,
           totalBoxes: state.boxes.length,
+          hits: state.hits,
+          misses: state.misses,
+          students: state.students,
           timeRemaining: state.timeRemaining,
           paused: state.paused,
           gameOver: state.gameOver,
@@ -559,6 +580,7 @@
         });
       }
 
+      let notifyTimeout = null;
       function showDescriberNotification(studentName, targetNum) {
         const notify = document.getElementById('describerNotification');
         const mainText = document.getElementById('notifyTextMain');
@@ -567,10 +589,13 @@
         mainText.textContent = `${studentName} found Object #${targetNum}!`;
         subText.textContent = `Moving on to next described target...`;
         
-        notify.classList.remove('hidden');
+        if (notifyTimeout) clearTimeout(notifyTimeout);
+        notify.classList.remove('hidden', 'notification-alert');
+        void notify.offsetWidth; // trigger reflow to restart animation
+        notify.classList.add('notification-alert');
         playSound('notify');
 
-        setTimeout(() => {
+        notifyTimeout = setTimeout(() => {
           notify.classList.add('hidden');
         }, 3400);
       }
@@ -599,7 +624,9 @@
                   id: sId,
                   name: sName,
                   color: PALETTE[colorIdx],
-                  hits: 0
+                  hits: 0,
+                  misses: 0,
+                  score: 0
                 };
                 studentConnections.set(sId, conn);
 
@@ -719,8 +746,11 @@
 
         if (isHit) {
           activeBox.status = 'found';
+          activeBox.foundBy = student.name;
+          activeBox.foundByColor = student.color;
           state.hits++;
           student.hits++;
+          student.score = (student.score || 0) + POINTS_HIT;
 
           try { conn.send({ type: 'FEEDBACK', hit: true }); } catch (_) {}
           showDescriberNotification(student.name, state.currentBoxIndex + 1);
@@ -743,8 +773,11 @@
           updateUI();
         } else {
           state.misses++;
+          student.misses = (student.misses || 0) + 1;
+          student.score = (student.score || 0) - POINTS_MISS;
           try { conn.send({ type: 'FEEDBACK', hit: false }); } catch (_) {}
           playSound('miss');
+          broadcastToPhones(false);
           updateUI();
         }
       }
@@ -753,6 +786,10 @@
         if (!payload) return;
         state.roomCode = payload.roomCode;
         state.phase = payload.phase;
+        if (typeof payload.totalBoxes === 'number') state.totalBoxes = payload.totalBoxes;
+        if (typeof payload.hits === 'number') state.hits = payload.hits;
+        if (typeof payload.misses === 'number') state.misses = payload.misses;
+        if (payload.students) state.students = payload.students;
         if (payload.imageDataUrl) {
           state.imageDataUrl = payload.imageDataUrl;
           setImageFromDataUrl(payload.imageDataUrl);
@@ -868,6 +905,27 @@
       }
       window.addEventListener('resize', resizeCanvas);
 
+      let phoneZoom = 1;
+      let phonePanX = 0;
+      let phonePanY = 0;
+
+      function clampPhonePan(canvasW, canvasH, drawW, drawH) {
+        const maxPanX = Math.max(0, (drawW - canvasW) / 2 + 40);
+        const maxPanY = Math.max(0, (drawH - canvasH) / 2 + 40);
+        phonePanX = Math.max(-maxPanX, Math.min(maxPanX, phonePanX));
+        phonePanY = Math.max(-maxPanY, Math.min(maxPanY, phonePanY));
+      }
+
+      function setPhoneZoom(nextZoom) {
+        phoneZoom = Math.max(1, Math.min(4, nextZoom));
+        if (phoneZoom === 1) {
+          phonePanX = 0;
+          phonePanY = 0;
+        }
+        const btnReset = document.getElementById('btnZoomReset');
+        if (btnReset) btnReset.textContent = `${phoneZoom.toFixed(1)}×`;
+      }
+
       function getDisplayedImageRect(canvasW, canvasH) {
         if (!loadedImage) return null;
         const imgAspect = loadedImage.naturalWidth / loadedImage.naturalHeight;
@@ -885,6 +943,15 @@
           offsetX = (canvasW - drawW) / 2;
           offsetY = 0;
         }
+
+        if (isPhoneWindow && phoneZoom > 1) {
+          drawW *= phoneZoom;
+          drawH *= phoneZoom;
+          clampPhonePan(canvasW, canvasH, drawW, drawH);
+          offsetX = (canvasW - drawW) / 2 + phonePanX;
+          offsetY = (canvasH - drawH) / 2 + phonePanY;
+        }
+
         return { x: offsetX, y: offsetY, w: drawW, h: drawH };
       }
 
@@ -933,7 +1000,7 @@
       }
 
       function updateUI() {
-        const total = state.boxes.length;
+        const total = isHostWindow ? state.boxes.length : (state.totalBoxes || 0);
         hitsDisplay.textContent = `${state.hits}/${total}`;
         missesDisplay.textContent = String(state.misses);
 
@@ -994,12 +1061,28 @@
         }
 
         if (isPhoneWindow) {
+          modeBadge.textContent = 'Student Phone Mode';
+          playerLabelBadge.textContent = 'Student Phone';
+          setupToolbar.classList.add('hidden');
+          setupToolbar.classList.remove('flex');
+          playToolbar.classList.add('hidden');
+          playToolbar.classList.remove('flex');
+          btnRoomQR.classList.add('hidden');
+          document.getElementById('gameOverButtons').classList.add('hidden');
+          document.getElementById('pauseOverlayButtons').classList.add('hidden');
+          document.getElementById('phoneGameOverNote').classList.remove('hidden');
+          const myScorePill = document.getElementById('myScorePill');
+          myScorePill.classList.remove('hidden');
+          myScorePill.classList.add('flex');
+          const me = state.students && state.students[myStudentId];
+          document.getElementById('myScoreDisplay').textContent = String(me ? (me.score || 0) : 0);
           setupEmptyPrompt.classList.add('hidden');
           setupHintPill.classList.add('hidden');
           const showOverlay = !phoneConnected || state.phase !== 'play';
           phoneOverlay.classList.toggle('hidden', !showOverlay);
           phoneJoinCard.classList.toggle('hidden', phoneConnected);
           phoneWaitingCard.classList.toggle('hidden', !phoneConnected || state.phase === 'play');
+          document.getElementById('phoneZoomControls').classList.toggle('hidden', showOverlay || state.paused || state.gameOver);
         }
 
         pauseOverlay.classList.toggle('hidden', !state.paused || state.gameOver);
@@ -1009,6 +1092,41 @@
           finalHitsDisplay.textContent = `${state.hits}/${total}`;
           finalMissesDisplay.textContent = String(state.misses);
           finalTimeDisplay.textContent = formatTime(state.timeRemaining);
+
+          const podiumEl = document.getElementById('podiumContainer');
+          const ranked = Object.values(state.students || {}).sort((a, b) => (b.score || 0) - (a.score || 0) || (b.hits || 0) - (a.hits || 0));
+          if (ranked.length === 0) {
+            podiumEl.innerHTML = '';
+          } else {
+            const top3 = [ranked[1], ranked[0], ranked[2]]; // 2nd, 1st, 3rd
+            const heights = ['h-16', 'h-24', 'h-12'];
+            const medals = ['🥈 2nd', '🥇 1st', '🥉 3rd'];
+            const borders = ['border-slate-400/60 bg-slate-800/90', 'border-amber-400 bg-amber-500/20', 'border-amber-700/60 bg-amber-950/40'];
+            const podiumHtml = top3.map((s, i) => {
+              if (!s) return '<div class="flex-1"></div>';
+              return `
+                <div class="flex-1 flex flex-col items-center justify-end">
+                  <div class="text-xs font-extrabold text-white truncate max-w-[90px] mb-1">${s.name}</div>
+                  <div class="w-full ${heights[i]} rounded-t-xl border-t-2 border-x ${borders[i]} flex flex-col items-center justify-center p-1">
+                    <span class="text-[11px] font-bold text-slate-200">${medals[i]}</span>
+                    <span class="text-sm font-black tabular-nums text-amber-300">${s.score || 0} pts</span>
+                  </div>
+                </div>`;
+            }).join('');
+
+            const restHtml = ranked.slice(3).map((s, idx) => `
+              <div class="flex items-center justify-between text-xs px-3 py-1 rounded-lg bg-slate-950/70 border border-slate-800">
+                <span class="text-slate-300 font-semibold">${idx + 4}. ${s.name}</span>
+                <span class="font-bold tabular-nums text-amber-300">${s.score || 0} pts</span>
+              </div>
+            `).join('');
+
+            podiumEl.innerHTML = `
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-2">Leaderboard Podium</div>
+              <div class="flex items-end gap-2 px-2 pt-2 border-b border-slate-700">${podiumHtml}</div>
+              ${restHtml ? `<div class="mt-2 space-y-1 max-h-24 overflow-y-auto">${restHtml}</div>` : ''}
+            `;
+          }
         }
       }
 
@@ -1018,7 +1136,12 @@
         state.currentBoxIndex = 0;
         state.hits = 0;
         state.misses = 0;
-        state.boxes.forEach(b => b.status = 'pending');
+        Object.values(state.students).forEach(s => {
+          s.hits = 0;
+          s.misses = 0;
+          s.score = 0;
+        });
+        state.boxes.forEach(b => { b.status = 'pending'; delete b.foundBy; delete b.foundByColor; });
         state.durationSeconds = Math.max(10, parseInt(timerInput.value, 10) || 120);
         state.timeRemaining = state.durationSeconds;
         state.paused = false;
@@ -1052,6 +1175,12 @@
         };
       }
 
+      const phonePointers = new Map();
+      let phonePinchStartDist = null;
+      let phonePinchStartZoom = 1;
+      let phoneGestureMoved = false;
+      let phoneMultiTouch = false;
+
       playerCanvas.addEventListener('pointerdown', (e) => {
         if (!loadedImage) return;
         const pt = pointerToImageNorm(e);
@@ -1072,21 +1201,68 @@
           dragCurrentNorm = { x: pt.nx, y: pt.ny };
           playerCanvas.setPointerCapture(e.pointerId);
         } else if (isPhoneWindow && state.phase === 'play' && !state.paused && !state.gameOver) {
-          // Student tapping on phone image
-          if (phoneHostConn && phoneHostConn.open) {
-            phoneHostConn.send({ type: 'TAP_ATTEMPT', studentId: myStudentId, nx: pt.nx, ny: pt.ny });
+          phonePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
+          if (phonePointers.size === 1) {
+            phoneGestureMoved = false;
+            phoneMultiTouch = false;
+            phonePinchStartDist = null;
+          } else if (phonePointers.size === 2) {
+            phoneMultiTouch = true;
+            phoneGestureMoved = true;
+            const pts = Array.from(phonePointers.values());
+            phonePinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            phonePinchStartZoom = phoneZoom;
           }
+          try { playerCanvas.setPointerCapture(e.pointerId); } catch (_) {}
         }
       });
 
       playerCanvas.addEventListener('pointermove', (e) => {
-        if (!isDrawingBox || state.phase !== 'setup') return;
-        const pt = pointerToImageNorm(e);
-        if (!pt) return;
-        dragCurrentNorm = { x: pt.nx, y: pt.ny };
+        if (isHostWindow && isDrawingBox && state.phase === 'setup') {
+          const pt = pointerToImageNorm(e);
+          if (!pt) return;
+          dragCurrentNorm = { x: pt.nx, y: pt.ny };
+          return;
+        }
+        if (isPhoneWindow && phonePointers.has(e.pointerId)) {
+          const prev = phonePointers.get(e.pointerId);
+          const dx = e.clientX - prev.x;
+          const dy = e.clientY - prev.y;
+          prev.x = e.clientX;
+          prev.y = e.clientY;
+
+          if (phonePointers.size === 2 && phonePinchStartDist) {
+            const pts = Array.from(phonePointers.values());
+            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            setPhoneZoom(phonePinchStartZoom * (dist / phonePinchStartDist));
+          } else if (phonePointers.size === 1) {
+            if (Math.hypot(e.clientX - prev.startX, e.clientY - prev.startY) > 8) {
+              phoneGestureMoved = true;
+            }
+            if (phoneZoom > 1 && phoneGestureMoved) {
+              phonePanX += dx;
+              phonePanY += dy;
+            }
+          }
+        }
       });
 
-      function finishBoxDrag(e) {
+      function finishPointer(e) {
+        if (isPhoneWindow && phonePointers.has(e.pointerId)) {
+          const wasTap = !phoneGestureMoved && !phoneMultiTouch && phonePointers.size === 1;
+          phonePointers.delete(e.pointerId);
+          if (phonePointers.size < 2) phonePinchStartDist = null;
+          try { playerCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+
+          if (wasTap && state.phase === 'play' && !state.paused && !state.gameOver) {
+            const pt = pointerToImageNorm(e);
+            if (pt && pt.insideImage && phoneHostConn && phoneHostConn.open) {
+              phoneHostConn.send({ type: 'TAP_ATTEMPT', studentId: myStudentId, nx: pt.nx, ny: pt.ny });
+            }
+          }
+          return;
+        }
+
         if (!isDrawingBox) return;
         isDrawingBox = false;
         if (dragStartNorm && dragCurrentNorm && state.boxes.length < MAX_BOXES_LIMIT) {
@@ -1104,8 +1280,19 @@
         try { playerCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
       }
 
-      playerCanvas.addEventListener('pointerup', finishBoxDrag);
-      playerCanvas.addEventListener('pointercancel', finishBoxDrag);
+      playerCanvas.addEventListener('pointerup', finishPointer);
+      playerCanvas.addEventListener('pointercancel', finishPointer);
+
+      playerCanvas.addEventListener('wheel', (e) => {
+        if (!isPhoneWindow || !loadedImage || state.phase !== 'play') return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.25 : -0.25;
+        setPhoneZoom(phoneZoom + delta);
+      }, { passive: false });
+
+      document.getElementById('btnZoomIn').addEventListener('click', () => setPhoneZoom(phoneZoom + 0.5));
+      document.getElementById('btnZoomOut').addEventListener('click', () => setPhoneZoom(phoneZoom - 0.5));
+      document.getElementById('btnZoomReset').addEventListener('click', () => setPhoneZoom(1));
 
       // Simulation loop
       let lastFrameTime = performance.now();
@@ -1115,10 +1302,16 @@
 
         if (isHostWindow && state.phase === 'play' && !state.paused && !state.gameOver) {
           state.timeRemaining = Math.max(0, state.timeRemaining - dt);
+          const formatted = formatTime(state.timeRemaining);
+          if (timerDisplay.textContent !== formatted) {
+            timerDisplay.textContent = formatted;
+            timerOverlayPlayer.textContent = formatted;
+          }
           if (state.timeRemaining <= 0) {
             state.gameOver = true;
             playSound('miss');
             updateUI();
+            broadcastToPhones(false);
           }
         }
 
@@ -1208,10 +1401,9 @@
             if (box.status === 'found') {
               drawTargetBox(pCtx, imgRect, box, '✓', '#10b981', 'rgba(16, 185, 129, 0.15)', false);
             } else if (isCurrent) {
-              const pulse = 0.2 + 0.1 * Math.sin(nowMs / 180);
-              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#f59e0b', `rgba(245, 158, 11, ${pulse})`, true);
+              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#f59e0b', '#0f172a', true);
             } else {
-              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#475569', 'rgba(71, 85, 105, 0.1)', false);
+              drawTargetBox(pCtx, imgRect, box, String(idx + 1), '#475569', '#0f172a', false);
             }
           });
         }
